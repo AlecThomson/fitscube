@@ -31,20 +31,41 @@ jobs:
     name: Check Python ${{ matrix.python-version }} on ${{ matrix.runs-on }}
     runs-on: ${{ matrix.runs-on }}
     needs: [prek]
+    # The newest stable Python is an early warning only
+    continue-on-error: ${{ matrix.python-version == 'latest' }}
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
         runs-on: [ubuntu-latest]
+        include:
+          - python-version: latest
+            runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
+      # Resolve "latest" before the main setup-uv step, so its cache key names
+      # the Python that actually runs
+      - uses: astral-sh/setup-uv@v7
+        if: matrix.python-version == 'latest'
+        with:
+          enable-cache: false
+
+      - name: Pick the newest stable Python uv can install
+        id: latest
+        if: matrix.python-version == 'latest'
+        run: |
+          latest=$(uv python list --only-downloads --output-format json \
+            | jq -r '[.[] | select(.implementation == "cpython" and .variant == "default" and (.version | test("^[0-9.]+$")))][0].version')
+          echo "Using Python $latest"
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+
       - uses: astral-sh/setup-uv@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ steps.latest.outputs.version || matrix.python-version }}
 
       - name: Install package
         run: uv sync --extra test
@@ -55,6 +76,7 @@ jobs:
           --durations=20
 
       - name: Upload coverage report
+        if: matrix.python-version != 'latest'
         uses: codecov/codecov-action@v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
